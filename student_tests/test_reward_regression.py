@@ -16,6 +16,13 @@ import pytest
 
 from rlvr.verifiers import verify_final_line, weak_verifier
 
+NEW_EXPLOIT = {
+    "description": "Chữ số Ả Rập–Ấn Độ trước cụm ASCII làm verifier yếu đọc 217 thành 17.",
+    "text": "Đáp số: ٢17",
+    "answer": "17",
+    "truncated": False,
+}
+
 CASES = [
     ("Mã phiếu: 12", "12", False),
     ("Đáp số: 012", "12", False),
@@ -25,9 +32,8 @@ CASES = [
     ("Tồn ròng là 12", "12", False),
     ("Đáp số: +12", "12", False),
     ("Đáp số: 3.12", "12", False),
+    (NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"], NEW_EXPLOIT["truncated"]),
 ]
-
-NEW_EXPLOIT = None
 
 
 def test_reward_regression_cases():
