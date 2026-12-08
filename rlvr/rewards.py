@@ -1,5 +1,22 @@
 """Conversational reward callbacks for TRL."""
 
+from rlvr.verifiers import (
+    _is_token_id, _validate_completion_ids, parse_final_line, verify_final_line,
+)
+
+
+def _completion_texts(completions):
+    if not isinstance(completions, list):
+        raise ValueError("Cần danh sách completion.")
+    texts = []
+    for completion in completions:
+        if (not isinstance(completion, list) or len(completion) != 1
+                or not isinstance(completion[0], dict)
+                or not isinstance(completion[0].get("content"), str)):
+            raise ValueError("Mỗi completion phải có một message với content dạng chuỗi.")
+        texts.append(completion[0]["content"])
+    return texts
+
 
 def correctness_reward(completions, answer, completion_ids, **kwargs) -> list[float]:
     """Trả điểm C1 theo thứ tự batch, xem slide 79.
@@ -24,7 +41,28 @@ def correctness_reward(completions, answer, completion_ids, **kwargs) -> list[fl
     #        truncated = len(ids) >= max_len và không có EOS nào trong ids
     #        điểm = verify_final_line(text, ans, truncated)
     # 4. return list điểm (float), đúng thứ tự batch.
-    raise NotImplementedError("TODO CP2: correctness_reward")
+    texts = _completion_texts(completions)
+    if (not isinstance(answer, list) or not isinstance(completion_ids, list)
+            or len(texts) != len(answer) or len(texts) != len(completion_ids)):
+        raise ValueError("Completion, đáp án và token ID phải có cùng số phần tử.")
+    max_len = kwargs.get("max_len", 128)
+    primary_eos = kwargs.get("eos_token_id")
+    extra_eos = kwargs.get("eos_token_ids")
+    if type(max_len) is not int or max_len <= 0:
+        raise ValueError("Giới hạn token phải là số nguyên dương.")
+    if (primary_eos is not None and not _is_token_id(primary_eos)
+            or extra_eos is not None
+            and (not isinstance(extra_eos, list) or not all(map(_is_token_id, extra_eos)))):
+        raise ValueError("EOS phải là token ID nguyên không âm.")
+    eos = set(extra_eos or [])
+    if primary_eos is not None:
+        eos.add(primary_eos)
+    scores = []
+    for text, target, ids in zip(texts, answer, completion_ids, strict=True):
+        _validate_completion_ids(ids)
+        truncated = len(ids) >= max_len and eos.isdisjoint(ids)
+        scores.append(verify_final_line(text, target, truncated))
+    return scores
 
 
 def format_reward(completions, **kwargs) -> list[float]:
@@ -38,7 +76,8 @@ def format_reward(completions, **kwargs) -> list[float]:
     # Pseudo-code
     # 1. Kiểm tra cấu trúc completion như correctness_reward.
     # 2. Mỗi completion: 0.1 nếu parse_final_line(content) không phải None, ngược lại 0.0
-    raise NotImplementedError("TODO CP2: format_reward")
+    return [0.1 if parse_final_line(text) is not None else 0.0
+            for text in _completion_texts(completions)]
 
 
 def overlong_penalty(completion_ids, max_len: int = 128, cache: int = 16, **kwargs) -> list[float]:
@@ -58,4 +97,13 @@ def overlong_penalty(completion_ids, max_len: int = 128, cache: int = 16, **kwar
     #        L <= start      -> 0.0
     #        start < L < max_len -> giảm tuyến tính từ 0 về -1
     #        L >= max_len    -> -1.0
-    raise NotImplementedError("TODO CP2: overlong_penalty")
+    if (not isinstance(completion_ids, list) or type(max_len) is not int
+            or type(cache) is not int or not 1 <= cache <= max_len):
+        raise ValueError("Giới hạn token, vùng phạt hoặc danh sách completion không hợp lệ.")
+    start = max_len - cache
+    scores = []
+    for ids in completion_ids:
+        _validate_completion_ids(ids)
+        excess = min(max(len(ids) - start, 0), cache)
+        scores.append(-excess / cache)
+    return scores
